@@ -1,7 +1,6 @@
 package org.culturalworlds.gallery.content
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -31,7 +30,12 @@ import kotlin.math.*
 // glass show one movement after the other, and a step is over once the visitor has done it.
 
 /** One step of configs/lessons.json. */
-internal class Demo(source: JSONObject) {
+internal class Demo(step: JSONObject) {
+    // Some steps are different where the eyes aim.
+    private val source = step.optJSONObject("gaze")?.let { own ->
+        JSONObject(step.toString()).also { all -> own.keys().forEach { all.put(it, own.get(it)) } }
+    } ?: step
+
     /** Time, then the place seen from the eyes, how far the hand points up, its shape and how much of it. */
     private class Row(row: JSONArray) {
         val time = row.getDouble(0)
@@ -49,8 +53,8 @@ internal class Demo(source: JSONObject) {
         }
     }
 
-    /** How far the pebble was pushed since it was picked up, and how far it has flown, 0 to 1. */
-    class Toss(val push: Place, val aimed: Boolean, val flown: Double)
+    /** Whether the pebble has a place to land, and how far it has flown, 0 to 1. */
+    class Toss(val aimed: Boolean, val flown: Double)
 
     val id: String = source.getString("id")
     val title: String = source.getString("title")
@@ -99,7 +103,7 @@ internal class Demo(source: JSONObject) {
         val t = seconds % length
         val (pick, go, land) = Triple(p.getDouble("pick"), p.getDouble("go"), p.getDouble("land"))
         if (t < pick || t >= land) return null
-        return Toss(follow(min(t, go)).at - follow(pick).at, t >= p.getDouble("aim"), max(0.0, (t - go) / (land - go)))
+        return Toss(t >= p.getDouble("aim"), max(0.0, (t - go) / (land - go)))
     }
 
     private companion object {
@@ -165,6 +169,8 @@ internal class Guide(private val space: Entity, private val rules: Rules, near: 
     private val pebble = Pebble(space)
     private val trail = Follower(rules.panel, near, .35)
     private var time = 0.0
+    // Where the pebble of the glass hand flies.
+    private var goal: Place? = null
 
     suspend fun load() {
         if (model == null) model = withContext(NonCancellable + Dispatchers.IO) { Entity.load("asset://gallery/hands.glb") }
@@ -204,8 +210,11 @@ internal class Guide(private val space: Entity, private val rules: Rules, near: 
         return true
     }
 
-    /** [show] turns metres of the stage into real ones. */
-    fun frame(step: Demo, dt: Double, head: Head, yaw: Double, visitor: Visitor, show: (Place) -> Place) {
+    /**
+     * [look] finds the place where the visitor looks, so that the light follows their eyes already here.
+     * [show] turns metres of the stage into real ones.
+     */
+    fun frame(step: Demo, dt: Double, head: Head, yaw: Double, look: () -> Place?, show: (Place) -> Place) {
         if (!unpack()) return
         time += dt
         trail.frame(Follower.Spot(head.at.x, head.at.y, head.at.z, yaw, 1.0, 0.0), dt)
@@ -227,9 +236,8 @@ internal class Guide(private val space: Entity, private val rules: Rules, near: 
             toss != null -> {
                 val hand = hands[1]!!.at
                 val tip = real(hand.copy(y = hand.y + rules.above))
-                val wish = if (toss.aimed) aim(Tracker.REST, turned(toss.push), Tracker.REST, -s, -c, visitor.size, rules) else null
-                val to = (wish as? Wish.Aim)?.let { visitor.land(visitor.at.x + it.x, visitor.at.z + it.z, it.high) }
-                if (to != null) pebble.aim(tip, show(to), toss.flown) else pebble.hold(tip)
+                if (toss.flown == 0.0) goal = if (toss.aimed) look() else null
+                goal?.let { pebble.aim(tip, show(it), toss.flown) } ?: pebble.hold(tip)
             }
             hands.all { it?.shape == "fist" && it.amount > .95 } -> pebble.band(real(hands[0]!!.at), real(hands[1]!!.at))
             else -> pebble.hide()
@@ -264,7 +272,9 @@ internal fun LessonPage(lesson: Lesson, step: Demo, trouble: String?) {
 private fun Line(text: String) = BasicText(text, style = TextStyle(color = Color(0xfffff5da), fontSize = 28.sp, lineHeight = 38.sp))
 
 @Composable
-private fun Choice(text: String, room: Modifier, act: () -> Unit) = BasicText(
-    text, room.background(Color(0xff26365c), RoundedCornerShape(26.dp)).clickable(onClick = act).padding(22.dp),
-    style = TextStyle(color = Color(0xffffda99), fontSize = 30.sp, textAlign = TextAlign.Center),
-)
+private fun Choice(text: String, room: Modifier, act: () -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    Pressable(act, room.background(Color(0xff26365c), shape), shape, text) {
+        BasicText(text, Modifier.padding(22.dp), style = TextStyle(color = Color(0xffffda99), fontSize = 30.sp, textAlign = TextAlign.Center))
+    }
+}

@@ -642,21 +642,19 @@ private class Exhibition(private val stages: JSONArray, private val assets: Asse
 
 @Composable
 private fun Control(
-    text: String, width: Int? = null, chosen: Boolean = false, room: Modifier = Modifier, said: String? = null, action: () -> Unit
+    text: String, width: Int? = null, chosen: Boolean = false, room: Modifier = Modifier, said: String? = null,
+    lit: Boolean = true, action: () -> Unit
 ) {
-    // What is [said] to those who listen instead of looking, if the text itself changes all the time.
-    val words = if (said == null) room else room.clearAndSetSemantics {
-        this.text = AnnotatedString(said)
-        role = Role.Button
-        onClick { action(); true }
+    val size = if (width == null) room else room.width(width.dp)
+    val shape = RoundedCornerShape(30.dp)
+    // What is [said] to those who listen instead of looking differs if the text itself changes all the time.
+    Pressable(action, if (chosen) size.background(Color(0xffffc281), shape) else size, shape, said ?: text, lit) {
+        BasicText(
+            text, modifier = Modifier.padding(26.dp),
+            style = TextStyle(color = Color(if (chosen) 0xff172831 else 0xffffda99), fontSize = 30.sp, textAlign = TextAlign.Center),
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
     }
-    val size = if (width == null) words else words.width(width.dp)
-    val fill = if (chosen) Modifier.background(Color(0xffffc281), RoundedCornerShape(30.dp)) else Modifier
-    BasicText(
-        text, modifier = size.then(fill).clickable(onClick = action).padding(26.dp),
-        style = TextStyle(color = Color(if (chosen) 0xff172831 else 0xffffda99), fontSize = 30.sp, textAlign = TextAlign.Center),
-        maxLines = 1, overflow = TextOverflow.Ellipsis
-    )
 }
 
 /** Leads to the stage next door and shows its landmark. */
@@ -676,17 +674,12 @@ private fun Door(id: String, name: String, way: Int, action: () -> Unit) {
         }
         drawPath(line, Color(0xffffda99), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
-    Row(
-        Modifier.clearAndSetSemantics {
-            text = AnnotatedString((if (way < 0) "Previous" else "Next") + "  ·  " + name)
-            role = Role.Button
-            onClick { action(); true }
-        }.clickable(onClick = action).padding(horizontal = 26.dp, vertical = 12.dp),
-        Arrangement.spacedBy(16.dp), Alignment.CenterVertically
-    ) {
-        if (way < 0) Arrow()
-        picture?.let { Image(it, null, Modifier.size(84.dp)) }
-        if (way > 0) Arrow()
+    Pressable(action, shape = RoundedCornerShape(36.dp), said = (if (way < 0) "Previous" else "Next") + "  ·  " + name) {
+        Row(Modifier.padding(horizontal = 26.dp, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            if (way < 0) Arrow()
+            picture?.let { Image(it, null, Modifier.size(84.dp)) }
+            if (way > 0) Arrow()
+        }
     }
 }
 
@@ -717,26 +710,29 @@ private fun Note(text: String, modifier: Modifier = Modifier) = BasicText(
 private fun SizeBar(at: Float, pick: (Float) -> Unit) {
     val choose by rememberUpdatedState(pick)
     val inset = 30.dp
-    Box(
-        Modifier.width(BAR.dp).height(76.dp).pointerInput(Unit) {
-            val (edge, room) = inset.toPx() to size.width - 2 * inset.toPx()
-            awaitEachGesture {
-                var x = awaitFirstDown().position.x
-                do {
-                    choose(((x - edge) / room).coerceIn(0f, 1f))
-                    val event = awaitPointerEvent()
-                    event.changes.firstOrNull()?.let { x = it.position.x; it.consume() }
-                } while (event.changes.any { it.pressed })
+    Box(Modifier.width(BAR.dp).height(76.dp)) {
+        Box(
+            Modifier.matchParentSize().pointerInput(Unit) {
+                val (edge, room) = inset.toPx() to size.width - 2 * inset.toPx()
+                awaitEachGesture {
+                    var x = awaitFirstDown().position.x
+                    do {
+                        choose(((x - edge) / room).coerceIn(0f, 1f))
+                        val event = awaitPointerEvent()
+                        event.changes.firstOrNull()?.let { x = it.position.x; it.consume() }
+                    } while (event.changes.any { it.pressed })
+                }
+            }.padding(horizontal = inset),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val line = RoundedCornerShape(6.dp)
+            Box(Modifier.fillMaxWidth().height(12.dp).background(Color(0xff3a4767), line))
+            Box(Modifier.fillMaxWidth(at.coerceIn(0f, 1f)).height(12.dp).background(Color(0xffffc281), line))
+            Box(Modifier.fillMaxWidth(at.coerceIn(0f, 1f)), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.offset(x = 17.dp).size(34.dp).background(Color(0xfffff5da), RoundedCornerShape(17.dp)))
             }
-        }.padding(horizontal = inset),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        val line = RoundedCornerShape(6.dp)
-        Box(Modifier.fillMaxWidth().height(12.dp).background(Color(0xff3a4767), line))
-        Box(Modifier.fillMaxWidth(at.coerceIn(0f, 1f)).height(12.dp).background(Color(0xffffc281), line))
-        Box(Modifier.fillMaxWidth(at.coerceIn(0f, 1f)), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.offset(x = 17.dp).size(34.dp).background(Color(0xfffff5da), RoundedCornerShape(17.dp)))
         }
+        Light(RoundedCornerShape(38.dp))
     }
 }
 
@@ -802,12 +798,18 @@ fun HomeStage() {
     val head = remember { Head() }
     val space = remember { Entity() }
     val thrower = remember { lazy { Thrower(space, rules) } }
+    // Throwing also asks once whether the eyes may aim. Whoever refuses aims with the head.
+    fun allow(mode: String) {
+        val eyes = mode == THROW && !HandPermission.look(context) && !prefs.getBoolean("eyes", false)
+        if (eyes) prefs.edit().putBoolean("eyes", true).apply()
+        if (eyes || mode.isNotEmpty() && HandPermission.granted != true) HandPermission.ask(context, eyes)
+    }
     fun choose(next: String) {
         mode = next
         hurried = false
         prefs.edit().putString("mode", next).apply()
         android.util.Log.i(TAG, "Hands ${next.ifEmpty { "rest" }}")
-        if (next.isNotEmpty() && HandPermission.granted != true) HandPermission.ask(context)
+        allow(next)
     }
     // The introduction. Whoever has seen it, or closed it, can walk on by swinging the arms.
     val lesson = remember {
@@ -935,7 +937,7 @@ fun HomeStage() {
             android.util.Log.e(TAG, "No hands for the introduction", e)
         }
         if (HandPermission.has(context)) HandPermission.granted = true
-        else if (mode.isNotEmpty() && prefs.getBoolean("taught", false)) HandPermission.ask(context)
+        if (prefs.getBoolean("taught", false)) allow(mode)
     }
     val tapped = remember { longArrayOf(0) }
     // The panel never leaves the scene. Quick taps only move the goal.
@@ -1152,10 +1154,15 @@ fun HomeStage() {
         val debug = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         val rehearsal = File(context.filesDir, "gesture.txt")
         val path = File(context.filesDir, "walk.txt")
+        val glance = File(context.filesDir, "look.txt")
         var walk: RehearsedWalk? = null
+        // The eyes are only read while throwing is on.
+        var gaze: Gaze? = null
         fun release() {
             hands?.stop()
             hands = null
+            gaze?.close()
+            gaze = null
         }
         head.start()
         try {
@@ -1202,6 +1209,20 @@ fun HomeStage() {
                 }
                 val flat = hypot(head.forward.x, head.forward.z).coerceAtLeast(.01)
                 val (ahead, aside) = head.forward.x / flat to head.forward.z / flat
+                if (mode != THROW) {
+                    gaze?.close()
+                    gaze = null
+                } else {
+                    val eyes = gaze ?: Gaze(rules.look).also { gaze = it }
+                    if (HandPermission.eyes) eyes.open()
+                    if (debug && glance.exists()) {
+                        eyes.rehearse(glance)
+                        glance.delete()
+                    }
+                    eyes.read(head, seconds, dt)
+                }
+                fun inside(p: Place) = Place((p.x - origin[0]) * visitor.size, (p.y - origin[1]) * visitor.size, (p.z - origin[2]) * visitor.size + origin[3])
+                fun looked() = gaze?.let { visitor.look(inside(it.from), it.ahead) }
                 fun shown(p: Place) = Place(origin[0] + p.x / visitor.size, origin[1] + p.y / visitor.size, origin[2] + (p.z - origin[3]) / visitor.size)
                 steps.add(head.at, seconds)
                 var pace = 0.0
@@ -1240,6 +1261,7 @@ fun HomeStage() {
                 if (!unfold) strayed = 0.0 else if (strayed > 1) unfold = false
                 thrower.value.frame(
                     seconds, dt, if (mode == THROW) hands else null, head, visitor,
+                    look = ::looked,
                     show = ::shown,
                     fly = {
                         hurried = false
@@ -1297,7 +1319,7 @@ fun HomeStage() {
                                 val x = head.at.x + (dx * AWAY - dz * side) * scale * t
                                 val y = head.at.y + (up - below) * scale * t
                                 val z = head.at.z + (dz * AWAY + dx * side) * scale * t
-                                visitor.free(Place((x - origin[0]) * visitor.size, (y - origin[1]) * visitor.size, (z - origin[2]) * visitor.size + origin[3]))
+                                visitor.free(inside(Place(x, y, z)))
                             }
                         }
                     }
@@ -1329,7 +1351,7 @@ fun HomeStage() {
                     // Nobody needs to be shown what they are doing, nor anything else before the photo.
                     // The hands of glass also make room for a visitor who tries it, or theirs would mingle.
                     if (pace > 0 || thrower.value.busy || seconds - practised < TRY || lesson.done == 10 || admiring && !about || unfold) guide.value.hide()
-                    else guide.value.frame(step, dt, head, atan2(-ahead, -aside), visitor, ::shown)
+                    else guide.value.frame(step, dt, head, atan2(-ahead, -aside), ::looked, ::shown)
                 } else if (guide.isInitialized()) guide.value.hide()
             }
         } finally {
@@ -1412,13 +1434,13 @@ fun HomeStage() {
                         }
                         val hint = trouble ?: if (mode == SWING) "Swing your arms to walk"
                         else if (mode != THROW) null
-                        else if (hurried) "Too short. Keep the hand closed, push, then open it"
-                        else "Close a hand, push a little, open it"
+                        else if (hurried) "Too short. Keep the hand closed until the light is where you want it"
+                        else (if (HandPermission.eyes) "Look at a place" else "Turn your head to a place") + ", close a hand, open it"
                         hint?.let { Note(it, Modifier.padding(start = 30.dp, end = 30.dp, bottom = 22.dp)) }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Control("←") { move(-1) }
-                            Control(failure.ifEmpty { stage.getString("label") }, LABEL) { if (failure.isNotEmpty()) retry++ }
+                            Control(failure.ifEmpty { stage.getString("label") }, LABEL, lit = failure.isNotEmpty()) { if (failure.isNotEmpty()) retry++ }
                             Control(layouts[layout], VIEW) {
                                 layout = (layout + 1) % layouts.size
                                 prefs.edit().putInt("layout", layout).apply()

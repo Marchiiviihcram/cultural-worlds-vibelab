@@ -16,14 +16,7 @@ internal class Rules(source: JSONObject) {
     val climb = source.getDouble("climb")
     val body = source.getDouble("body")
     private val t = source.getJSONObject("throw")
-    val still = t.getDouble("still")
-    val cancel = t.getDouble("cancel")
     val lower = t.getDouble("lower")
-    val flick = t.getDouble("flick")
-    val gain = t.getDouble("gain")
-    val power = t.getDouble("power")
-    val reach = t.getDouble("reach")
-    val loft = t.getDouble("loft")
     val flight = t.getDouble("flight")
     val above = t.getDouble("above")
     /** A hand further than this from the line of sight does nothing. Degrees. */
@@ -33,8 +26,22 @@ internal class Rules(source: JSONObject) {
     val fists = Fists(source.getJSONObject("fists"))
     val swing = Swing(source.getJSONObject("swing"))
     val panel = source.getJSONObject("panel").let { Trail(it.getDouble("pace"), it.getDouble("start"), it.getDouble("stop"), it.getDouble("ahead")) }
-    val calm = t.getDouble("calm")
+    val look = Look(source.getJSONObject("look"))
 
+    /** How the eyes aim, see src/interaction/look.js. */
+    class Look(l: JSONObject) {
+        val spread = l.getDouble("spread")
+        val settle = l.getDouble("settle")
+        val calm = l.getDouble("calm")
+        /** Seconds without a sample after which the head leads. */
+        val stale = l.getDouble("stale")
+        /** A shorter fist throws nothing. Seconds. */
+        val hold = l.getDouble("hold")
+        /** Eyes and head turn away from a hand that holds a pebble. It is lost beyond this. Degrees. */
+        val keep = l.getDouble("keep")
+        /** Eyes on a wall lead this far before it. Metres of a person. */
+        val wall = l.getDouble("wall")
+    }
     class Calm(val rest: Double, val gain: Double, val speed: Double)
     class Pick(p: JSONObject) {
         val hand = p.getDouble("hand")
@@ -195,14 +202,50 @@ internal class Ground(bytes: ByteArray, private val rules: Rules) {
         return SURFACES[surface[k].toInt()]
     }
 
+    private fun outside(x: Double, z: Double) = x < X || z < Z || x >= X + NX * CELL || z >= Z + NZ * CELL
+
+    /** The floor under a point in the open air, or null for a point inside of something. */
+    private fun under(x: Double, y: Double, z: Double): Double? {
+        val cell = floor((z - Z) / CELL).toInt() * NX + floor((x - X) / CELL).toInt()
+        var free: Double? = null
+        for (k in start[cell] until start[cell + 1])
+            if (y >= floor[k] && y <= floor[k] + room[k].toDouble()) free = floor[k].toDouble()
+        return free
+    }
+
     /** Whether a point is in the open air. Leaves of trees do not count. */
-    fun free(x: Double, y: Double, z: Double): Boolean {
-        val i = floor((x - X) / CELL).toInt()
-        val j = floor((z - Z) / CELL).toInt()
-        if (i < 0 || j < 0 || i >= NX || j >= NZ) return true
-        for (k in start[j * NX + i] until start[j * NX + i + 1])
-            if (y >= floor[k] && y <= floor[k] + room[k].toDouble()) return true
-        return false
+    fun free(x: Double, y: Double, z: Double) = outside(x, z) || under(x, y, z) != null
+
+    /** Where a line of sight first meets something, on the floor before it, or null for the sky. */
+    fun sight(from: Place, way: Place, reach: Double = 40.0): Place? {
+        var last: Place? = null
+        for (n in 0 until ceil(reach / (CELL / 3)).toInt()) {
+            val d = n * CELL / 3
+            val (x, y, z) = Place(from.x + way.x * d, from.y + way.y * d, from.z + way.z * d)
+            if (outside(x, z)) {
+                if (last != null) return null
+                continue
+            }
+            last = Place(x, under(x, y, z) ?: return last, z)
+        }
+        return null
+    }
+
+    /**
+     * Where somebody of this size lands who looks there. Eyes on a floor mean that place. Eyes on a wall,
+     * or on a ledge too small to stand on, mean the thing itself, so the visitor stops far enough before
+     * it to see it and a panel.
+     */
+    fun aimed(from: Place, way: Place, size: Double): Place? {
+        val hit = sight(from, way) ?: return null
+        val place = land(hit.x, hit.z, hit.y, size)
+        val flat = hypot(way.x, way.z)
+        val far = hypot(hit.x - from.x, hit.z - from.z)
+        val step = rules.climb * size
+        if (flat < .01 || place != null && abs(place.y - hit.y) <= step && from.y + way.y * far / flat - hit.y <= step) return place
+        val d = (far - min(rules.look.wall * size, far / 2)) / flat
+        val (x, y, z) = Place(from.x + way.x * d, from.y + way.y * d, from.z + way.z * d)
+        return land(x, z, if (outside(x, z)) hit.y else under(x, y, z) ?: hit.y, size) ?: place
     }
 
     /** The nearest place to stand around a point, or null. */
@@ -225,39 +268,45 @@ internal class Ground(bytes: ByteArray, private val rules: Rules) {
         private const val NX = 120
         private const val NZ = 133
         private const val CELLS = NX * NZ
-        private const val EDGE = .2
         // In the order of src/orchestration/ground.js.
         private val SURFACES = listOf("stone", "grass", "earth", "wood", "water", "metal", "cloth")
-        fun insideX(v: Double) = v.coerceIn(X + EDGE, X + NX * CELL - EDGE)
-        fun insideZ(v: Double) = v.coerceIn(Z + EDGE, Z + NZ * CELL - EDGE)
     }
 }
 
-/** What a hand asks for: rest, forget it, or a place that far from the feet. */
-internal sealed interface Wish {
-    data object Hold : Wish
-    data object Cancel : Wish
-    data class Aim(val x: Double, val z: Double, val high: Boolean) : Wish
-}
+/** Keeps the direction of the eyes calm and passes over blinks and glances, see src/interaction/look.js. */
+internal class Gazing(private val rules: Rules.Look) {
+    private var at: Place? = null
+    private var next: Place? = null
+    private var since = 0.0
 
-internal fun aim(from: Place, to: Place, speed: Place, forwardX: Double, forwardZ: Double, size: Double, rules: Rules): Wish {
-    val x = to.x - from.x + speed.x * rules.flick
-    val y = to.y - from.y + speed.y * rules.flick
-    val z = to.z - from.z + speed.z * rules.flick
-    val level = hypot(x, z)
-    val ahead = x * forwardX + z * forwardZ
-    val length = hypot(level, max(0.0, y))
-    if (ahead < -rules.cancel && ahead < -.6 * level) return Wish.Cancel
-    // Whoever lowers the hand is done with it. It opens on the way down without a wish to throw.
-    if (to.y - from.y < -rules.lower) return Wish.Cancel
-    if (length < rules.still) return Wish.Hold
-    val straight = level <= .4 * length
-    val distance = min(rules.reach, rules.gain * length.pow(rules.power)) * sqrt(size)
-    return Wish.Aim(
-        (if (straight) forwardX else x / level) * distance,
-        (if (straight) forwardZ else z / level) * distance,
-        y / length > rules.loft,
-    )
+    fun at(way: Place, dt: Double): Place {
+        val now = way.unit()
+        val old = at
+        val other = next
+        when {
+            old == null -> at = now
+            angle(old, now) < rules.spread -> {
+                at = pull(old, now, dt)
+                next = null
+            }
+            other != null && angle(other, now) < rules.spread -> {
+                next = pull(other, now, dt)
+                since += dt
+                if (since >= rules.settle) {
+                    at = next
+                    next = null
+                }
+            }
+            else -> {
+                next = now
+                since = 0.0
+            }
+        }
+        return at!!
+    }
+
+    private fun pull(from: Place, to: Place, dt: Double) = from.mix(to, 1 - exp(-dt / rules.calm)).unit()
+    private fun Place.unit() = length.let { Place(x / it, y / it, z / it) }
 }
 
 /**
@@ -619,6 +668,6 @@ internal class Visitor(private val rules: Rules) {
     fun free(p: Place) = ground.free(p.x, p.y, p.z)
     fun floor() = ground.underfoot(at.x, at.z, at.y)
 
-    fun land(x: Double, z: Double, high: Boolean) =
-        ground.land(Ground.insideX(x), Ground.insideZ(z), if (high) 99.0 else at.y, size)
+    /** Where somebody lands who looks that way from there, in metres of the stage. */
+    fun look(from: Place, way: Place) = ground.aimed(from, way, size)
 }

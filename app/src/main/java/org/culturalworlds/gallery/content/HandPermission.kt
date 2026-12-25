@@ -10,20 +10,38 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 private const val HAND = "com.picovr.permission.HAND_TRACKING"
+private const val EYES = "com.picovr.permission.EYE_TRACKING"
+private const val NAMES = "names"
 
-/** The visitor is asked only after choosing something that needs the hands. */
+/** The visitor is asked only after choosing something that needs the hands or the eyes. */
 internal object HandPermission {
-    /** Null while the question is open. */
+    /** Whether the hands may be used. Null while the question is open. */
     var granted by mutableStateOf<Boolean?>(null)
+    /** Whether the application may know where the visitor looks. Without it the head aims. */
+    var eyes by mutableStateOf(false)
 
-    fun has(context: Context) = context.checkSelfPermission(HAND) == PackageManager.PERMISSION_GRANTED
+    private fun Context.may(name: String) = checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
 
-    fun ask(context: Context) {
+    fun has(context: Context) = context.may(HAND)
+
+    /** Looks up what is allowed, and returns whether the eyes are. */
+    fun look(context: Context): Boolean {
+        eyes = context.may(EYES)
+        return eyes
+    }
+
+    /** Asks for what is missing, for the eyes only [withEyes]. */
+    fun ask(context: Context, withEyes: Boolean) {
+        look(context)
         granted = if (has(context)) true else null
-        if (granted != true) try {
-            context.startActivity(Intent(context, HandPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val names = listOfNotNull(HAND.takeIf { granted != true }, EYES.takeIf { withEyes && !eyes })
+        if (names.isNotEmpty()) try {
+            context.startActivity(
+                Intent(context, HandPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(NAMES, names.toTypedArray())
+            )
         } catch (_: Exception) {
-            granted = false
+            if (granted != true) granted = false
         }
     }
 }
@@ -32,12 +50,13 @@ internal object HandPermission {
 class HandPermissionActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (state == null) requestPermissions(arrayOf(HAND), 9)
+        if (state == null) requestPermissions(intent.getStringArrayExtra(NAMES) ?: arrayOf(HAND), 9)
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, names, results)
         HandPermission.granted = HandPermission.has(this)
+        HandPermission.look(this)
         finish()
     }
 

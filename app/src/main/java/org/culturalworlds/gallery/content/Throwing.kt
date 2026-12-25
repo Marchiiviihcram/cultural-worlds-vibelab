@@ -9,6 +9,7 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.tracking.eye.EyeTrackingProvider
 import com.pico.spatial.tracking.hand.HandJoint
 import com.pico.spatial.tracking.hand.HandPose
 import com.pico.spatial.tracking.hand.HandTrackingProvider
@@ -62,6 +63,101 @@ internal class Head {
         fixed = true
         at = Place(p.x.toDouble(), p.y.toDouble(), p.z.toDouble())
         forward = Place(f.x.toDouble(), f.y.toDouble(), f.z.toDouble())
+    }
+}
+
+/**
+ * Where the visitor looks. The eyes need a permission of their own and are read only while this runs.
+ * Nothing about them is kept or sent. Without them the middle of the view leads.
+ */
+internal class Gaze(private val rules: Rules.Look) {
+    private var tracking: EyeTrackingProvider? = null
+    private val calm = Gazing(rules)
+    private var stamp = 0L
+    private var way: Place? = null
+    // Since the last sample. The eyes may be closed for a moment.
+    private var age = 0.0
+    private var script: RehearsedGaze? = null
+    /** Whether the eyes lead, not the head. */
+    var eyes = false
+        private set
+    /** The place of the eyes and their direction. */
+    var from = Place(0.0, 1.6, 0.0)
+        private set
+    var ahead = Place(0.0, 0.0, -1.0)
+        private set
+
+    /** Asks for the eyes. Without the permission nothing would come. */
+    fun open() {
+        if (tracking != null) return
+        tracking = EyeTrackingProvider()
+        runCatching { tracking?.start() }.onFailure { android.util.Log.w(TAG, "No eye tracking", it) }
+    }
+
+    fun rehearse(file: File) {
+        script = RehearsedGaze(file)
+    }
+
+    fun read(head: Head, seconds: Double, dt: Double) {
+        script?.let { play ->
+            val now = play.read(seconds)
+            if (now != null) {
+                from = Place(head.at.x, now.first, head.at.z)
+                ahead = calm.at(now.second, dt)
+                return
+            }
+            script = null
+        }
+        age += dt
+        val data = tracking?.latestData
+        if (data != null && data.timestamp != stamp) {
+            stamp = data.timestamp
+            val p = data.eyePose.position
+            val f = data.eyePose.rotation.rotateVector(Vector3(0f, 0f, -1f))
+            val seen = Place(f.x.toDouble(), f.y.toDouble(), f.z.toDouble())
+            // There is no word about how good a sample is. Nobody can look out of the back of the head.
+            if (p.isFinite() && f.isFinite() && f.length() > .5f && angle(seen, head.forward) < WIDEST) {
+                val at = Place(p.x.toDouble(), p.y.toDouble(), p.z.toDouble())
+                if (!eyes) android.util.Log.i(TAG, "Eyes lead, %.0f degrees and %.2f m from the head".format(java.util.Locale.ROOT, angle(seen, head.forward), (at - head.at).length))
+                eyes = true
+                way = seen
+                from = if ((at - head.at).length < NEAR) at else head.at
+                age = 0.0
+            }
+        }
+        if (eyes && age > rules.stale) {
+            eyes = false
+            android.util.Log.i(TAG, "Head leads, no eyes for a while")
+        }
+        if (!eyes) from = head.at
+        ahead = calm.at(way?.takeIf { eyes } ?: head.forward, dt)
+    }
+
+    fun close() {
+        runCatching { tracking?.stop() }
+        tracking = null
+    }
+
+    private companion object {
+        // Eyes turn by about 50 degrees at most.
+        const val WIDEST = 65.0
+        // The eyes are part of the head. Metres.
+        const val NEAR = .3
+        const val TAG = "CulturalWorlds"
+    }
+}
+
+/** Plays eyes from a file, because an emulator has none. Debug builds only. */
+internal class RehearsedGaze(file: File) {
+    // Seconds, height of the eyes above the floor and their direction, which does not glide between the rows.
+    private val rows = file.readLines().filter { it.isNotBlank() }.map { line -> line.trim().split(' ').map(String::toDouble) }
+    private var began = -1.0
+
+    fun read(seconds: Double): Pair<Double, Place>? {
+        if (began < 0) began = seconds
+        val i = rows.indexOfLast { it[0] <= seconds - began }
+        if (i < 0 || i == rows.lastIndex) return null
+        return rows[i].let { it[1] to Place(it[2], it[3], it[4]) }
     }
 }
 
@@ -180,6 +276,9 @@ internal class Pebble(parent: Entity) {
     private val dots = List(DOTS) { part(ball, 1f, .76f, .5f, 1f) }
     private val disc = part(MeshResource.createCylinder(1f, 1f), 1f, .76f, .5f, .6f)
     private val beam = part(MeshResource.createCylinder(1f, 1f), 1f, .76f, .5f, .22f)
+    // By day the glow drowns in the light. A solid point with a dark edge shows on every floor.
+    private val rim = part(MeshResource.createCylinder(1f, 1f), .06f, .08f, .16f, 1f)
+    private val point = part(MeshResource.createCylinder(1f, 1f), 1f, .76f, .5f, 1f)
 
     init {
         root.enabled = false
@@ -207,7 +306,7 @@ internal class Pebble(parent: Entity) {
     /** Beads between two fists that hold the scene. */
     fun band(from: Place, to: Place) {
         root.enabled = true
-        listOf(pebble, disc, beam).forEach { it.enabled = false }
+        listOf(pebble, disc, beam, rim, point).forEach { it.enabled = false }
         dots.forEachIndexed { i, dot ->
             dot.enabled = true
             dot.put(from.mix(to, (i + 1.0) / (DOTS + 1)), .004)
@@ -218,7 +317,7 @@ internal class Pebble(parent: Entity) {
         root.enabled = true
         pebble.enabled = true
         pebble.put(at, .017)
-        (dots + disc + beam).forEach { it.enabled = false }
+        (dots + disc + beam + rim + point).forEach { it.enabled = false }
     }
 
     fun aim(from: Place, to: Place, u: Double = 0.0) {
@@ -235,6 +334,10 @@ internal class Pebble(parent: Entity) {
         val mark = max(.34, .028 * far)
         disc.enabled = true
         disc.put(to.copy(y = to.y + .012 + .001 * far), mark, .006)
+        listOf(rim to .42, point to .3).forEachIndexed { i, (part, wide) ->
+            part.enabled = true
+            part.put(to.copy(y = to.y + .012 + .001 * far + (.004 + .001 * far) * (i + 1)), mark * wide, .006)
+        }
         // A giant throws just before the feet, where a beam would fill the view.
         beam.enabled = far > 1.8
         val tall = max(1.5, .1 * far)
@@ -294,16 +397,14 @@ internal class Blink(parent: Entity) {
 }
 
 /**
- * Picks up a pebble with a closed hand, aims with small movements and throws when the hand opens.
+ * Picks up a pebble with a closed hand. It flies to where the visitor looks when the hand opens.
  * Two fists hold the scene itself and change the size of the visitor.
  */
 internal class Thrower(parent: Entity, private val rules: Rules) {
-    private class Held(val hand: Int, val from: Place, val eye: Place, val since: Double, rules: Rules) {
-        val track = Tracker()
-        val steady = Steady(rules.steady)
+    private class Held(val hand: Int, val from: Place, val eye: Place, val since: Double) {
         var seen = since
         var at = from
-        var calm = steady.at(from, 0.0)
+        var target: Place? = null
     }
 
     private class Grip(val size: Double, rules: Rules) {
@@ -380,12 +481,13 @@ internal class Thrower(parent: Entity, private val rules: Rules) {
     private fun Place.above() = copy(y = y + rules.above)
 
     /**
-     * [show] turns metres of the stage into real ones. [fly] hears the pebble go. [hurried] hears of a
-     * fist that was too short. [arrive] moves the visitor. [tell] hears what became of every fist.
+     * [look] finds the place to land where the visitor looks. [show] turns metres of the stage into real
+     * ones. [fly] hears the pebble go. [hurried] hears of a fist that was too short. [arrive] moves the
+     * visitor. [tell] hears what became of every fist.
      */
     fun frame(
         seconds: Double, dt: Double, hands: Hands?, head: Head, visitor: Visitor,
-        show: (Place) -> Place, fly: () -> Unit, hurried: () -> Unit, grow: (Double) -> Unit, tell: (String) -> Unit, arrive: (Place) -> Unit,
+        look: () -> Place?, show: (Place) -> Place, fly: () -> Unit, hurried: () -> Unit, grow: (Double) -> Unit, tell: (String) -> Unit, arrive: (Place) -> Unit,
     ) {
         val all = hands?.fists(seconds) ?: listOf(null, null)
         walk.add(head.at, seconds)
@@ -420,7 +522,7 @@ internal class Thrower(parent: Entity, private val rules: Rules) {
             }
             if (hand != null && !grasped && held == null && close[i].wants && rest[i].ready && !walk.now) {
                 close[i].taken()
-                held = Held(i, hand.at, head.at, seconds, rules)
+                held = Held(i, hand.at, head.at, seconds)
                 glimpse = 0.0
                 tell("holds a pebble")
             }
@@ -431,58 +533,46 @@ internal class Thrower(parent: Entity, private val rules: Rules) {
             tell("loses the pebble, $why")
             drop()
         }
-        // A step would count as a push of the hand.
+        // Whoever walks off does not throw.
         if (hypot(head.at.x - now.eye.x, head.at.z - now.eye.z) > rules.pick.step) return lose("a step")
-        val hand = seen[now.hand]
+        // The head may turn away to look somewhere, so the hand counts as long as the cameras see it.
+        val hand = all[now.hand]?.takeIf { head.sees(it.at, rules.look.keep) }
         if (hand == null) {
-            // A hand may leave the cameras for a moment.
-            if (seconds - now.seen > GRACE) lose("out of sight")
+            if (seconds - now.seen > AWAY) lose("out of sight")
             return
         }
         now.seen = seconds
+        // Whoever lowers the hand is done with it. It opens on the way down without a wish to throw.
+        if (hand.at.y - now.from.y < -rules.lower) return lose("taken back")
         if (hand.closed) {
             now.at = hand.at
-            now.calm = now.steady.at(hand.at, dt)
-            now.track.add(hand.at, seconds)
+            now.target = look()
+            now.target?.let { pebble.aim(now.at.above(), show(it)) } ?: pebble.hold(now.at.above())
+            return
         }
-        // A resting hand means the place that it was shown, and opening fingers move a little by
-        // themselves. Only a hand in motion throws with its speed.
-        val speed = now.track.velocity()
-        val flick = !hand.closed && speed.length > rules.calm
-        val flat = hypot(head.forward.x, head.forward.z).takeIf { it > .01 } ?: 1.0
-        val wish = aim(
-            now.from, if (flick) now.at else now.calm, if (flick) speed else Tracker.REST,
-            head.forward.x / flat, head.forward.z / flat, visitor.size, rules,
-        )
-        val target = (wish as? Wish.Aim)?.let { visitor.land(visitor.at.x + it.x, visitor.at.z + it.z, it.high) }
+        // The place that was shown last counts, for the eyes often go on before the fingers are open.
+        val target = now.target
         when {
-            !hand.closed && target == null -> {
-                lose(
-                    when (wish) {
-                        is Wish.Aim -> "no place to stand"
-                        Wish.Cancel -> "taken back"
-                        else -> "not pushed after %.1f s".format(java.util.Locale.ROOT, seconds - now.since)
-                    }
-                )
+            seconds - now.since < rules.look.hold -> {
+                lose("open again after %.2f s".format(java.util.Locale.ROOT, seconds - now.since))
                 // Most people try a short grip first. The pebble shows them that there is something to hold.
-                if (wish == Wish.Hold) {
-                    pebble.hold(now.at.above())
-                    glimpse = seconds + .7
-                    hurried()
-                }
+                pebble.hold(now.at.above())
+                glimpse = seconds + .7
+                hurried()
             }
-            !hand.closed -> {
+            target == null -> lose("no place to stand there")
+            else -> {
                 held = null
-                flight = Flight(now.at.above(), show(target!!), target)
+                flight = Flight(now.at.above(), show(target), target)
                 fly()
             }
-            target != null -> pebble.aim(now.at.above(), show(target))
-            else -> pebble.hold(now.at.above())
         }
     }
 
     private companion object {
         /** A hand may leave the cameras for a moment. Seconds. */
         const val GRACE = .35
+        /** The same for a hand with a pebble, which only has to open again. */
+        const val AWAY = .6
     }
 }

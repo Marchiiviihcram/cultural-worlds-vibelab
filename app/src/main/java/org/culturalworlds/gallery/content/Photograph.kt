@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -186,20 +185,21 @@ internal class Photograph(private val context: Context, private val space: Entit
 /** What the card shows, with the name of the photographer. The whole of it can be touched. */
 @Composable
 internal fun PhotoCard(picture: ImageBitmap?, label: String, credit: String, open: Boolean, act: () -> Unit) {
-    Column(
-        Modifier.background(Color(0xee0f1930), RoundedCornerShape(34.dp)).clickable(onClick = act).padding(18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (!open) Box(Modifier.size(912.dp, 570.dp).clip(RoundedCornerShape(22.dp))) {
-            picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    val shape = RoundedCornerShape(34.dp)
+    // A light over the whole of it would tint the photo.
+    Pressable(act, shape = shape, fill = Color.Transparent) {
+        Column(Modifier.background(Color(0xee0f1930), shape).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!open) Box(Modifier.size(912.dp, 570.dp).clip(RoundedCornerShape(22.dp))) {
+                picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            }
+            BasicText(
+                label, modifier = Modifier.padding(26.dp, 16.dp, 26.dp, if (open) 16.dp else 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = Color(0xffffda99), fontSize = 30.sp, textAlign = TextAlign.Center),
+            )
+            if (!open) BasicText(
+                credit, modifier = Modifier.padding(horizontal = 26.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = Color(0xffb9c4dd), fontSize = 19.sp, textAlign = TextAlign.Center),
+            )
         }
-        BasicText(
-            label, modifier = Modifier.padding(26.dp, 16.dp, 26.dp, if (open) 16.dp else 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = Color(0xffffda99), fontSize = 30.sp, textAlign = TextAlign.Center),
-        )
-        if (!open) BasicText(
-            credit, modifier = Modifier.padding(horizontal = 26.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = Color(0xffb9c4dd), fontSize = 19.sp, textAlign = TextAlign.Center),
-        )
     }
 }

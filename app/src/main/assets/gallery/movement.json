@@ -19,6 +19,15 @@
     "above": 0.06
   },
   "sight": 80,
+  "look": {
+    "spread": 2.5,
+    "settle": 0.08,
+    "calm": 0.25,
+    "stale": 1,
+    "hold": 0.3,
+    "keep": 100,
+    "wall": 2.2
+  },
   "pick": {
     "hand": 0.3,
     "rest": 0.15,
