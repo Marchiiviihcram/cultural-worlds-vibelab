@@ -1,0 +1,68 @@
+{
+  "praise": 1.6,
+  "near": 0.6,
+  "steps": [
+    {
+      "id": "walk",
+      "title": "Walk",
+      "mode": "swing",
+      "text": ["Swing both arms, one forward and one back.", "You walk where you look. Hold them still to stop."],
+      "goal": { "event": "walked", "amount": 2 },
+      "arms": { "seconds": 1.1, "turn": 24, "elbow": 75, "lift": 0.33, "ahead": 0.5, "shape": "fist", "bend": 0.5 }
+    },
+    {
+      "id": "jump",
+      "title": "Jump",
+      "mode": "throw",
+      "text": ["Hold a hand still and close it. Push it a little ahead, then open it.", "You jump to the place where the pebble lands."],
+      "goal": { "event": "landed", "amount": 1 },
+      "pebble": { "pick": 1, "aim": 1.8, "go": 3.4, "land": 3.95 },
+      "right": [
+        [0, 0.15, -0.25, -0.7, 14, "fist", 0],
+        [0.7, 0.15, -0.25, -0.7, 14, "fist", 0],
+        [1, 0.15, -0.25, -0.7, 14, "fist", 1],
+        [1.7, 0.15, -0.25, -0.7, 14, "fist", 1],
+        [2.3, 0.15, -0.25, -0.77, 14, "fist", 1],
+        [3.3, 0.15, -0.25, -0.77, 14, "fist", 1],
+        [3.5, 0.15, -0.25, -0.77, 14, "fist", 0],
+        [5, 0.15, -0.25, -0.77, 14, "fist", 0]
+      ]
+    },
+    {
+      "id": "size",
+      "title": "Grow and shrink",
+      "mode": "throw",
+      "text": ["Make two fists. Pull them apart to shrink, push them together to grow.", "Open your hands when you like the size."],
+      "goal": { "event": "sized", "amount": 0.2 },
+      "right": [
+        [0, 0.13, -0.24, -0.75, 12, "fist", 0],
+        [0.6, 0.13, -0.24, -0.75, 12, "fist", 0],
+        [1, 0.13, -0.24, -0.75, 12, "fist", 1],
+        [1.5, 0.13, -0.24, -0.75, 12, "fist", 1],
+        [2.6, 0.27, -0.24, -0.75, 12, "fist", 1],
+        [3, 0.27, -0.24, -0.75, 12, "fist", 1],
+        [4.3, 0.08, -0.24, -0.75, 12, "fist", 1],
+        [4.7, 0.08, -0.24, -0.75, 12, "fist", 1],
+        [5, 0.08, -0.24, -0.75, 12, "fist", 0],
+        [5.6, 0.13, -0.24, -0.75, 12, "fist", 0]
+      ],
+      "both": true
+    },
+    {
+      "id": "photo",
+      "title": "Step into the photo",
+      "mode": "swing",
+      "needs": "photo",
+      "text": ["Turn around. A photo of this place hangs behind you.", "Point at it and pinch once."],
+      "goal": { "event": "unfolded", "amount": 1 },
+      "right": [
+        [0, 0.15, -0.2, -0.72, 16, "pinch", 0],
+        [1, 0.15, -0.2, -0.72, 16, "pinch", 0],
+        [1.2, 0.15, -0.2, -0.72, 16, "pinch", 1],
+        [1.4, 0.15, -0.2, -0.72, 16, "pinch", 1],
+        [1.6, 0.15, -0.2, -0.72, 16, "pinch", 0],
+        [2.6, 0.15, -0.2, -0.72, 16, "pinch", 0]
+      ]
+    }
+  ]
+}

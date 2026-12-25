@@ -1,0 +1,26 @@
+{
+  "music": 0.6,
+  "nature": 0.7,
+  "steps": 0.5,
+  "cues": 0.5,
+  "fade": 1.8,
+  "rest": 14,
+  "variants": 4,
+  "stride": {
+    "still": 0.4,
+    "base": 0.42,
+    "gain": 0.22
+  },
+  "pieces": {
+    "01": { "title": "Patio at noon", "players": "Spanish guitar and palmas" },
+    "02": { "title": "Waltz on the quay", "players": "Accordion, guitar and bass" },
+    "03": { "title": "Evening in the harbour", "players": "Two bouzoukia" },
+    "04": { "title": "Mist on the lake", "players": "Gamelan and suling" },
+    "05": { "title": "By the bay", "players": "Rondalla in kundiman time" },
+    "06": { "title": "Highland road", "players": "Krar and washint" },
+    "07": { "title": "Balcony above the bay", "players": "Bossa nova guitar and flute" },
+    "08": { "title": "Last ferry", "players": "Vibraphone, bass and brushes" },
+    "09": { "title": "Low tide", "players": "Koto and shakuhachi" },
+    "10": { "title": "Pines behind the palace", "players": "Gayageum, daegeum and janggu" }
+  }
+}
